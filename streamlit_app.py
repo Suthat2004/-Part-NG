@@ -53,7 +53,7 @@ def build_baseline_summary() -> pd.DataFrame:
 
 
 def check_3factor_duplicate(
-    df_scans: pd.DataFrame,
+    df_keyed: pd.DataFrame,
     part_no: str,
     key_dt: datetime,
     qty: int,
@@ -66,16 +66,16 @@ def check_3factor_duplicate(
     2) วัน/เวลาที่คีย์ อยู่ในช่วงเวลาใกล้เคียงกัน (ภายใน ±window_minutes นาที)
     3) จำนวน (qty) ตรงกัน
     """
-    if df_scans.empty:
+    if df_keyed.empty:
         return False, ""
 
     p_clean = str(part_no).strip().upper()
     q_val = int(qty)
 
-    cand = df_scans[
-        (df_scans["Part_No"].astype(str).str.strip().str.upper() == p_clean)
-        & (df_scans["จำนวน"].astype(int) == q_val)
-        & (df_scans["แผนก"] == dept)
+    cand = df_keyed[
+        (df_keyed["Part_No"].astype(str).str.strip().str.upper() == p_clean)
+        & (df_keyed["ยอดคีย์"].astype(int) == q_val)
+        & (df_keyed["แผนก"] == dept)
     ].copy()
 
     if cand.empty:
@@ -105,11 +105,11 @@ def render_qr_card(payload: dict):
 if "boi_df" not in st.session_state:
     st.session_state.boi_df = init_boi_master()
 
-if "scans" not in st.session_state:
-    st.session_state.scans = []
+if "keyed_rows" not in st.session_state:
+    st.session_state.keyed_rows = []
 
-if "boxes" not in st.session_state:
-    st.session_state.boxes = {}
+if "box_counts" not in st.session_state:
+    st.session_state.box_counts = []
 
 if "audits" not in st.session_state:
     st.session_state.audits = []
@@ -124,29 +124,36 @@ price_map = st.session_state.boi_df.set_index("boi_cat")["unit_price"].to_dict()
 boi_list = st.session_state.boi_df["boi_cat"].tolist()
 baseline_df = build_baseline_summary()
 
-st.title("📦 NG Part & BOI-CAT Audit System (TO-BE)")
-st.caption("คีย์ตามรอบส่งของ Production (CL, Body, AU/AC) | ดักซ้ำด้วย Part Number + วัน/เวลาที่คีย์ + จำนวน | พร้อม QR & Audit")
+df_keyed = pd.DataFrame(st.session_state.keyed_rows)
+df_boxes = pd.DataFrame(st.session_state.box_counts)
 
-df_scans = pd.DataFrame(st.session_state.scans)
-active_qty = int(df_scans["จำนวน"].sum()) if not df_scans.empty else 0
-active_val = float(df_scans["total_value"].sum()) if not df_scans.empty else 0.0
+total_keyed_qty = int(df_keyed["ยอดคีย์"].sum()) if not df_keyed.empty else 0
+total_box_qty = int(df_boxes["ยอดนับลงกล่อง"].sum()) if not df_boxes.empty else 0
+overall_diff = total_box_qty - total_keyed_qty
+
+# Header & Top KPIs
+st.title("📦 NG Part & BOI-CAT Audit System (TO-BE)")
+st.caption("แยกชัดเจนระหว่าง '1. คีย์ข้อมูลรับเข้า' กับ '2. สแกนนับยอดลงกล่อง' พร้อมคำนวณผลต่างอัตโนมัติ")
 
 k1, k2, k3, k4 = st.columns(4)
-k1.metric("ยอดคีย์คงเหลือรอคัดแยก/ทำลาย", f"{active_qty:,} ชิ้น")
-k2.metric("มูลค่าของเสียรวม (บาท)", f"{active_val:,.2f}")
-k3.metric("จำนวนกล่องที่สร้าง QR", f"{len(st.session_state.boxes):,}")
+k1.metric("ยอดคีย์รับเข้ารวม (ชิ้น)", f"{total_keyed_qty:,}")
+k2.metric("ยอดสแกนนับลงกล่องรวม (ชิ้น)", f"{total_box_qty:,}")
+k3.metric("ผลต่าง (นับลงกล่อง - คีย์)", f"{overall_diff:+,} ชิ้น")
 k4.metric("จำนวนครั้งที่ดักคีย์ซ้ำ", f"{st.session_state.dup_blocked_count:,}")
 
 t_dash, t_key, t_box, t_audit, t_export = st.tabs(
     [
         "📊 ภาพรวม 3 แผนก (AS-IS)",
-        "1. คีย์รอบงาน & ดักซ้ำ 3 เงื่อนไข",
-        "2. ลงกล่อง & สร้าง QR (ระบุวันที่คีย์)",
+        "1. คีย์ข้อมูลรับเข้า (กันคีย์ซ้ำ)",
+        "2. สแกนนับยอดลงกล่อง & สร้าง QR",
         "3. iPad ตรวจนับ (Audit)",
-        "4. สรุปรายงาน & ส่งออก Excel",
+        "4. รายงาน & ส่งออก Excel",
     ]
 )
 
+# ==========================================================
+# TAB 0: ภาพรวม 3 แผนก
+# ==========================================================
 with t_dash:
     st.subheader("ภาพรวมข้อมูลของเสีย 3 เดือน (เดือนที่ 1 – เดือนที่ 3)")
     c_tbl, c_ch = st.columns([1.3, 1])
@@ -159,23 +166,27 @@ with t_dash:
     with c_ch:
         st.bar_chart(baseline_df.set_index("dept")[["m1", "m2", "m3"]], height=280)
 
+# ==========================================================
+# TAB 1: คีย์ข้อมูลรับเข้า (แยกส่วนชัดเจน + ดักซ้ำ 3 ตัวพร้อมกัน)
+# ==========================================================
 with t_key:
-    st.subheader("คีย์งานตามรอบที่ Production ส่ง (ดักซ้ำพร้อมกัน: Part Number + วัน/เวลาที่คีย์ + จำนวน)")
+    st.subheader("ขั้นตอนที่ 1: คีย์ข้อมูลรับเข้าตามรอบที่ Production ส่ง")
+    st.caption("ดักซ้ำพร้อมกัน 3 เงื่อนไข: Part Number + วัน/เวลาที่คีย์ + จำนวน | ระบุวันที่คีย์เพื่ออ้างอิงตอน Production มาเบิกคืน")
+
     tol_min = st.slider("ช่วงเวลาเทียบวัน/เวลาที่คีย์ซ้ำ (± นาที)", min_value=1, max_value=30, value=5)
 
-    with st.form("form_3factor", clear_on_submit=True):
-        r1c1, r1c2, r1c3 = st.columns([2, 1.5, 1.5])
+    with st.form("form_key_in", clear_on_submit=True):
+        r1c1, r1c2, r1c3 = st.columns([2.2, 1.4, 1.4])
         part_in = r1c1.text_input("Part Number", placeholder="เช่น PN-CL-8821")
         dept_in = r1c2.selectbox("แผนก Production", ["CL", "Body", "AU/AC"])
         boi_in = r1c3.selectbox("รหัส BOI-CAT (001-236)", boi_list)
 
-        r2c1, r2c2, r2c3, r2c4 = st.columns([1.3, 1.3, 1.2, 1.4])
+        r2c1, r2c2, r2c3 = st.columns([1.5, 1.5, 1.5])
         key_date_in = r2c1.date_input("วันที่คีย์", value=datetime.now().date())
         key_time_in = r2c2.time_input("เวลาที่คีย์", value=datetime.now().time().replace(microsecond=0))
-        qty_in = r2c3.number_input("จำนวน (ชิ้น)", min_value=1, value=1, step=1)
-        box_hint_in = r2c4.text_input("รหัสกล่อง/รอบ (ถ้ามี)", placeholder="เช่น BOX-CL-01")
+        qty_in = r2c3.number_input("จำนวนที่คีย์รับเข้า (ชิ้น)", min_value=1, value=1, step=1)
 
-        submitted = st.form_submit_button("ตรวจสอบและบันทึก", type="primary")
+        submitted = st.form_submit_button("บันทึกยอดคีย์รับเข้า", type="primary")
 
     if submitted:
         p_clean = part_in.strip().upper()
@@ -184,7 +195,7 @@ with t_key:
             st.error("กรุณากรอก Part Number ก่อนบันทึก")
         else:
             is_dup, dup_msg = check_3factor_duplicate(
-                df_scans=df_scans,
+                df_keyed=df_keyed,
                 part_no=p_clean,
                 key_dt=combined_dt,
                 qty=int(qty_in),
@@ -193,157 +204,257 @@ with t_key:
             )
             u_price = float(price_map[boi_in])
             t_val = round(u_price * int(qty_in), 2)
-            new_row = {
+            new_rec = {
                 "วันเวลาที่คีย์": combined_dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "วันที่คีย์": key_date_in.strftime("%Y-%m-%d"),
                 "Part_No": p_clean,
                 "แผนก": dept_in,
                 "BOI-CAT": boi_in,
-                "จำนวน": int(qty_in),
-                "กล่อง/รอบ": box_hint_in.strip() or "-",
+                "ยอดคีย์": int(qty_in),
                 "ราคาต่อหน่วย": u_price,
-                "total_value": t_val,
-                "สถานะ": "ปกติ (รอคัดแยก)",
+                "มูลค่าตามยอดคีย์": t_val,
+                "สถานะ": "คีย์รับเข้าแล้ว",
             }
             if is_dup:
                 st.session_state.dup_blocked_count += 1
-                st.session_state.pending_dup = {"row": new_row, "msg": dup_msg}
+                st.session_state.pending_dup = {"row": new_rec, "msg": dup_msg}
             else:
-                st.session_state.scans.append(new_row)
-                st.success(f"✅ บันทึกสำเร็จ: Part `{p_clean}` | จำนวน `{qty_in}` | วันที่คีย์ `{key_date_in}`")
+                st.session_state.keyed_rows.append(new_rec)
+                st.success(f"✅ บันทึกยอดคีย์สำเร็จ: Part `{p_clean}` | แผนก `{dept_in}` | BOI-CAT `{boi_in}` | `{qty_in}` ชิ้น")
+                st.rerun()
 
-    # กรณีตรวจพบซ้ำทั้ง 3 เงื่อนไข: บล็อกทันทีและให้เลือกยืนยันเฉพาะกรณีพิเศษ
     if st.session_state.pending_dup is not None:
         st.warning(f"🚫 {st.session_state.pending_dup['msg']} — ระบบบล็อกการบันทึกซ้ำอัตโนมัติ")
         col_ok, col_cancel = st.columns([1, 1])
         if col_ok.button("ยืนยันบันทึกซ้ำ (กรณีหัวหน้างานรับรองว่าไม่ซ้ำ)"):
-            row_override = dict(st.session_state.pending_dup["row"])
-            row_override["สถานะ"] = "ยืนยันบันทึกซ้ำ (Override)"
-            st.session_state.scans.append(row_override)
+            row_ov = dict(st.session_state.pending_dup["row"])
+            row_ov["สถานะ"] = "ยืนยันบันทึกซ้ำ (Override)"
+            st.session_state.keyed_rows.append(row_ov)
             st.session_state.pending_dup = None
             st.rerun()
         if col_cancel.button("ยกเลิกรายการซ้ำ"):
             st.session_state.pending_dup = None
             st.rerun()
 
-    if not df_scans.empty:
-        st.dataframe(
-            df_scans.rename(columns={"total_value": "มูลค่ารวม (บาท)"}).iloc[::-1],
-            use_container_width=True,
-            hide_index=True,
+    if not df_keyed.empty:
+        st.markdown("### รายการที่คีย์รับเข้าแล้ว")
+        st.dataframe(df_keyed.iloc[::-1], use_container_width=True, hide_index=True)
+    else:
+        st.info("ยังไม่มีข้อมูลที่คีย์รับเข้าในรอบนี้")
+
+# ==========================================================
+# TAB 2: สแกนนับยอดลงกล่อง & สร้าง QR (แยกส่วนชัดเจน + คำนวณผลต่าง)
+# ==========================================================
+with t_box:
+    st.subheader("ขั้นตอนที่ 2: สแกนนับยอดลงกล่อง คำนวณผลต่าง และสร้าง QR Code")
+    st.caption("แยกจากการคีย์รับเข้า: เลือกแผนก / BOI-CAT / วันที่คีย์ เพื่อเทียบ 'ยอดคีย์รับเข้า' กับ 'ยอดสแกนนับลงกล่อง' และคำนวณผลต่างทันที")
+
+    if df_keyed.empty:
+        st.info("กรุณาคีย์ข้อมูลรับเข้าในแท็บ '1. คีย์ข้อมูลรับเข้า (กันคีย์ซ้ำ)' ก่อน เพื่อใช้เทียบยอดตอนนับลงกล่อง")
+    else:
+        c1, c2, c3, c4 = st.columns([1.4, 1.2, 1.3, 1.3])
+        box_id_in = c1.text_input("รหัสกล่อง (Box ID)", value=f"BOX-{len(st.session_state.box_counts)+1:03d}")
+        b_dept = c2.selectbox("แผนก", ["CL", "Body", "AU/AC"], key="box_tab_dept")
+        b_boi = c3.selectbox("รหัส BOI-CAT", boi_list, key="box_tab_boi")
+        b_date = c4.date_input("วันที่คีย์ (ติดหน้ากล่อง)", value=datetime.now().date(), key="box_tab_date")
+
+        b_date_str = b_date.strftime("%Y-%m-%d")
+        matched_key = df_keyed[
+            (df_keyed["แผนก"] == b_dept)
+            & (df_keyed["BOI-CAT"] == b_boi)
+            & (df_keyed["วันที่คีย์"] == b_date_str)
+        ]
+
+        keyed_ref_qty = int(matched_key["ยอดคีย์"].sum()) if not matched_key.empty else 0
+        prev_counted_qty = (
+            int(
+                df_boxes[
+                    (df_boxes["แผนก"] == b_dept)
+                    & (df_boxes["BOI-CAT"] == b_boi)
+                    & (df_boxes["วันที่คีย์"] == b_date_str)
+                ]["ยอดนับลงกล่อง"].sum()
+            )
+            if not df_boxes.empty
+            else 0
         )
 
-with t_box:
-    st.subheader("เก็บใส่กล่อง ระบุวันที่คีย์ และสร้าง QR Code (รองรับการเบิกคืนของ Production)")
-    if df_scans.empty:
-        st.info("กรุณาคีย์ข้อมูลในแท็บ '1. คีย์รอบงาน & ดักซ้ำ 3 เงื่อนไข' ก่อน")
-    else:
-        b1, b2, b3, b4 = st.columns(4)
-        box_id_in = b1.text_input("รหัสกล่อง (Box ID)", value=f"BOX-{len(st.session_state.boxes)+1:03d}")
-        b_dept = b2.selectbox("แผนก", ["CL", "Body", "AU/AC"], key="b_dept")
-        b_boi = b3.selectbox("รหัส BOI-CAT", boi_list, key="b_boi")
-        b_date = b4.date_input("วันที่คีย์ (ติดหน้ากล่อง)", value=datetime.now().date(), key="b_date")
+        # กรอก / สแกนยอดนับจริงลงกล่อง
+        n1, n2, n3 = st.columns(3)
+        n1.metric("ยอดคีย์รับเข้าของกลุ่มนี้ (ชิ้น)", f"{keyed_ref_qty:,}")
+        counted_now = n2.number_input(
+            "ยอดสแกนนับจริงลงกล่องนี้ (ชิ้น)",
+            min_value=0,
+            value=max(0, keyed_ref_qty - prev_counted_qty),
+            step=1,
+        )
+        # ผลต่างเทียบกับยอดคีย์รับเข้า (รวมยอดที่นับลงกล่องไปแล้วในกลุ่มเดียวกัน)
+        cum_counted = prev_counted_qty + int(counted_now)
+        diff_vs_key = cum_counted - keyed_ref_qty
+        n3.metric("ผลต่าง (นับลงกล่องรวม - ยอดคีย์)", f"{diff_vs_key:+,} ชิ้น")
 
-        matched = df_scans[
-            (df_scans["แผนก"] == b_dept)
-            & (df_scans["BOI-CAT"] == b_boi)
-            & (df_scans["วันที่คีย์"] == b_date.strftime("%Y-%m-%d"))
-        ]
-        box_qty = int(matched["จำนวน"].sum()) if not matched.empty else 0
-        box_val = float(matched["total_value"].sum()) if not matched.empty else 0.0
-        parts_in_box = sorted(matched["Part_No"].unique().tolist()) if not matched.empty else []
+        if diff_vs_key == 0:
+            st.success(f"✅ ยอดนับลงกล่องรวม ({cum_counted:,} ชิ้น) ตรงกับยอดคีย์รับเข้า ({keyed_ref_qty:,} ชิ้น) — ผลต่าง 0 ชิ้น")
+        elif diff_vs_key > 0:
+            st.warning(f"⚠️ ยอดนับลงกล่องเกินยอดคีย์รับเข้า {diff_vs_key:+,} ชิ้น (นับลงกล่องรวม {cum_counted:,} vs คีย์ {keyed_ref_qty:,})")
+        else:
+            st.error(f"⚠️ ยอดนับลงกล่องขาดจากยอดคีย์รับเข้า {diff_vs_key:+,} ชิ้น (นับลงกล่องรวม {cum_counted:,} vs คีย์ {keyed_ref_qty:,})")
 
-        if st.button("สร้างป้ายกล่อง & QR Code", type="primary"):
-            if box_qty == 0:
-                st.warning("ไม่พบยอดคีย์ตามเงื่อนไขแผนก / BOI-CAT / วันที่คีย์ ที่เลือก")
-            else:
-                payload = {
-                    "box_id": box_id_in.strip(),
-                    "dept": b_dept,
-                    "boi_cat": b_boi,
-                    "key_date": b_date.strftime("%Y-%m-%d"),
-                    "total_qty": box_qty,
-                    "total_value": round(box_val, 2),
-                    "parts": parts_in_box[:5],
-                }
-                st.session_state.boxes[payload["box_id"]] = payload
-                st.success(f"สร้างข้อมูลกล่อง `{payload['box_id']}` (วันที่คีย์ {payload['key_date']}) สำเร็จ")
+        if st.button("บันทึกยอดนับลงกล่อง & สร้าง QR Code", type="primary"):
+            box_code_clean = box_id_in.strip() or f"BOX-{len(st.session_state.box_counts)+1:03d}"
+            u_price = float(price_map[b_boi])
+            box_val = round(u_price * int(counted_now), 2)
+            diff_this_box = int(counted_now) - keyed_ref_qty
+            box_status = "ตรงกับยอดคีย์" if diff_vs_key == 0 else ("เกินยอดคีย์" if diff_vs_key > 0 else "ขาดจากยอดคีย์")
 
-        if st.session_state.boxes:
-            sel_b = st.selectbox("เลือกกล่องเพื่อดู QR Code และข้อมูลหน้ากล่อง", list(st.session_state.boxes.keys()))
-            info = st.session_state.boxes[sel_b]
-            q_left, q_right = st.columns([1, 2])
-            with q_left:
-                render_qr_card(info)
-            with q_right:
-                st.markdown(f"**รหัสกล่อง:** `{info['box_id']}` | **แผนก:** `{info['dept']}` | **BOI-CAT:** `{info['boi_cat']}`")
-                st.markdown(f"**วันที่คีย์ (เผื่อ Production เบิกคืน):** `{info['key_date']}`")
-                st.markdown(f"**ยอดรวมในกล่อง:** `{info['total_qty']:,}` ชิ้น | **มูลค่า:** `{info['total_value']:,.2f}` บาท")
-                st.json(info)
+            box_record = {
+                "เวลาที่นับลงกล่อง": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "Box_ID": box_code_clean,
+                "แผนก": b_dept,
+                "BOI-CAT": b_boi,
+                "วันที่คีย์": b_date_str,
+                "ยอดคีย์อ้างอิง": keyed_ref_qty,
+                "ยอดนับลงกล่อง": int(counted_now),
+                "ผลต่างเทียบยอดคีย์": diff_this_box,
+                "มูลค่ากล่อง (บาท)": box_val,
+                "สถานะเทียบยอดคีย์": box_status,
+            }
+            st.session_state.box_counts.append(box_record)
+            st.success(f"บันทึกยอดลงกล่อง `{box_code_clean}` (`{counted_now}` ชิ้น) และสร้าง QR Code เรียบร้อยแล้ว")
+            st.rerun()
 
+    # แสดงตารางผลต่างรายกล่อง & QR Code
+    df_boxes_now = pd.DataFrame(st.session_state.box_counts)
+    if not df_boxes_now.empty:
+        st.markdown("### ตารางสรุปยอดนับลงกล่องและผลต่างเทียบยอดคีย์รับเข้า")
+        st.dataframe(df_boxes_now.iloc[::-1], use_container_width=True, hide_index=True)
+
+        st.markdown("### พิมพ์ / แสดง QR Code ประจำกล่อง (ระบุวันที่คีย์เผื่อ Production เบิกคืน)")
+        sel_box_idx = st.selectbox(
+            "เลือกรายการกล่องเพื่อดู QR Code",
+            options=list(range(len(df_boxes_now))),
+            format_func=lambda idx: f"{df_boxes_now.iloc[idx]['Box_ID']} | {df_boxes_now.iloc[idx]['แผนก']} | BOI-{df_boxes_now.iloc[idx]['BOI-CAT']} | วันที่คีย์ {df_boxes_now.iloc[idx]['วันที่คีย์']} ({df_boxes_now.iloc[idx]['ยอดนับลงกล่อง']} ชิ้น)",
+        )
+        row_sel = df_boxes_now.iloc[sel_box_idx]
+        qr_payload = {
+            "box_id": row_sel["Box_ID"],
+            "dept": row_sel["แผนก"],
+            "boi_cat": row_sel["BOI-CAT"],
+            "key_date": row_sel["วันที่คีย์"],
+            "box_counted_qty": int(row_sel["ยอดนับลงกล่อง"]),
+            "keyed_ref_qty": int(row_sel["ยอดคีย์อ้างอิง"]),
+            "diff_vs_key": int(row_sel["ผลต่างเทียบยอดคีย์"]),
+            "value_thb": float(row_sel["มูลค่ากล่อง (บาท)"]),
+        }
+        q_col1, q_col2 = st.columns([1, 2])
+        with q_col1:
+            render_qr_card(qr_payload)
+        with q_col2:
+            st.markdown(f"**Box ID:** `{qr_payload['box_id']}` | **แผนก:** `{qr_payload['dept']}` | **BOI-CAT:** `{qr_payload['boi_cat']}`")
+            st.markdown(f"**วันที่คีย์:** `{qr_payload['key_date']}` | **ยอดนับลงกล่อง:** `{qr_payload['box_counted_qty']:,}` ชิ้น")
+            st.markdown(f"**ยอดคีย์อ้างอิง:** `{qr_payload['keyed_ref_qty']:,}` ชิ้น | **ผลต่าง:** `{qr_payload['diff_vs_key']:+,}` ชิ้น")
+            st.json(qr_payload)
+
+# ==========================================================
+# TAB 3: iPad ตรวจนับ (Audit)
+# ==========================================================
 with t_audit:
-    st.subheader("ตรวจนับยอดหน้ากล่องผ่าน iPad ก่อนส่งทำลาย (Audit Verification)")
-    if not st.session_state.boxes:
-        st.info("ยังไม่มีกล่องที่สร้าง QR Code สำหรับตรวจนับ")
+    st.subheader("ขั้นตอนที่ 3: ตรวจนับหน้ากล่องผ่าน iPad ก่อนส่งทำลาย (Audit Verification)")
+    df_boxes_aud = pd.DataFrame(st.session_state.box_counts)
+    if df_boxes_aud.empty:
+        st.info("ยังไม่มีข้อมูลกล่องที่นับลงกล่องและสร้าง QR Code")
     else:
-        a_box = st.selectbox("เลือก Box ID", list(st.session_state.boxes.keys()), key="a_box")
-        p_data = st.session_state.boxes[a_box]
-        sys_qty = int(p_data["total_qty"])
+        pick_i = st.selectbox(
+            "เลือกกล่องที่ต้องการตรวจนับ",
+            options=list(range(len(df_boxes_aud))),
+            format_func=lambda idx: f"{df_boxes_aud.iloc[idx]['Box_ID']} (ยอดใน QR/กล่อง: {df_boxes_aud.iloc[idx]['ยอดนับลงกล่อง']} ชิ้น | วันที่คีย์ {df_boxes_aud.iloc[idx]['วันที่คีย์']})",
+        )
+        b_row = df_boxes_aud.iloc[pick_i]
+        qr_qty = int(b_row["ยอดนับลงกล่อง"])
 
         ac1, ac2 = st.columns(2)
-        ac1.metric("ยอดในระบบ / QR Code (ชิ้น)", f"{sys_qty:,}")
-        cnt_qty = ac2.number_input("ยอดที่ตรวจนับจริงหน้ากล่อง (ชิ้น)", min_value=0, value=sys_qty, step=1)
+        ac1.metric("ยอดใน QR Code / หน้ากล่อง (ชิ้น)", f"{qr_qty:,}")
+        audit_actual = ac2.number_input("ยอดที่ตรวจนับซ้ำจริงบน iPad (ชิ้น)", min_value=0, value=qr_qty, step=1)
 
-        if st.button("ยืนยันผล Audit", type="primary"):
-            diff = int(cnt_qty) - sys_qty
-            res_status = "PASS" if diff == 0 else "MISMATCH"
+        if st.button("บันทึกผล Audit กล่องนี้", type="primary"):
+            audit_diff = int(audit_actual) - qr_qty
+            a_status = "PASS" if audit_diff == 0 else "MISMATCH"
             st.session_state.audits.append(
                 {
                     "เวลาตรวจ": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "Box ID": a_box,
-                    "วันที่คีย์": p_data["key_date"],
-                    "แผนก": p_data["dept"],
-                    "BOI-CAT": p_data["boi_cat"],
-                    "ยอดระบบ": sys_qty,
-                    "ยอดนับจริง": int(cnt_qty),
-                    "ผลต่าง": diff,
-                    "สถานะ": res_status,
+                    "Box_ID": b_row["Box_ID"],
+                    "แผนก": b_row["แผนก"],
+                    "BOI-CAT": b_row["BOI-CAT"],
+                    "วันที่คีย์": b_row["วันที่คีย์"],
+                    "ยอดใน QR": qr_qty,
+                    "ยอดนับ Audit": int(audit_actual),
+                    "ผลต่าง Audit": audit_diff,
+                    "สถานะ Audit": a_status,
                 }
             )
-            if res_status == "PASS":
-                st.success(f"✅ PASS: กล่อง `{a_box}` ยอดตรงกัน ({sys_qty} ชิ้น) พร้อมส่งทำลาย")
+            if a_status == "PASS":
+                st.success(f"✅ PASS: กล่อง `{b_row['Box_ID']}` ยอดตรงกัน ({qr_qty:,} ชิ้น) พร้อมส่งทำลาย")
             else:
-                st.error(f"❌ MISMATCH: กล่อง `{a_box}` ยอดไม่ตรงกัน (ผลต่าง {diff:+d} ชิ้น) ต้องตรวจสอบซ้ำ")
+                st.error(f"❌ MISMATCH: กล่อง `{b_row['Box_ID']}` ยอดไม่ตรงกัน (ผลต่าง {audit_diff:+,} ชิ้น)")
 
         if st.session_state.audits:
-            st.dataframe(pd.DataFrame(st.session_state.audits), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(st.session_state.audits).iloc[::-1], use_container_width=True, hide_index=True)
 
+# ==========================================================
+# TAB 4: รายงาน & ส่งออก Excel
+# ==========================================================
 with t_export:
-    st.subheader("สรุปรายงานส่ง Audit / ทำลาย และดาวน์โหลด Excel")
-    if df_scans.empty:
+    st.subheader("ขั้นตอนที่ 4: สรุปผลต่าง คีย์ vs นับลงกล่อง และส่งออก Excel")
+    if df_keyed.empty and df_boxes.empty:
         st.info("ยังไม่มีข้อมูลสำหรับสรุปรายงาน")
     else:
-        sum_rep = (
-            df_scans.groupby(["แผนก", "BOI-CAT", "วันที่คีย์"], as_index=False)
+        key_grp = (
+            df_keyed.groupby(["แผนก", "BOI-CAT", "วันที่คีย์"], as_index=False)
             .agg(
-                จำนวนรอบที่คีย์=("Part_No", "count"),
-                ยอดรวมชิ้น=("จำนวน", "sum"),
+                จำนวนรอบคีย์=("Part_No", "count"),
+                ยอดคีย์รวม=("ยอดคีย์", "sum"),
                 ราคาต่อหน่วย=("ราคาต่อหน่วย", "first"),
-                มูลค่ารวมบาท=("total_value", "sum"),
             )
-            .sort_values(["แผนก", "BOI-CAT", "วันที่คีย์"])
+            if not df_keyed.empty
+            else pd.DataFrame(columns=["แผนก", "BOI-CAT", "วันที่คีย์", "จำนวนรอบคีย์", "ยอดคีย์รวม", "ราคาต่อหน่วย"])
         )
-        st.dataframe(sum_rep, use_container_width=True, hide_index=True)
 
-        buf = io.BytesIO()
-        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-            sum_rep.to_excel(writer, sheet_name="Summary_BOI_CAT", index=False)
-            df_scans.to_excel(writer, sheet_name="Key_Log", index=False)
+        box_grp = (
+            df_boxes.groupby(["แผนก", "BOI-CAT", "วันที่คีย์"], as_index=False)
+            .agg(
+                จำนวนกล่อง=("Box_ID", "count"),
+                ยอดนับลงกล่องรวม=("ยอดนับลงกล่อง", "sum"),
+            )
+            if not df_boxes.empty
+            else pd.DataFrame(columns=["แผนก", "BOI-CAT", "วันที่คีย์", "จำนวนกล่อง", "ยอดนับลงกล่องรวม"])
+        )
+
+        merged_rep = pd.merge(key_grp, box_grp, on=["แผนก", "BOI-CAT", "วันที่คีย์"], how="outer").fillna(0)
+        for col in ["จำนวนรอบคีย์", "ยอดคีย์รวม", "จำนวนกล่อง", "ยอดนับลงกล่องรวม"]:
+            merged_rep[col] = merged_rep[col].astype(int)
+        merged_rep["ราคาต่อหน่วย"] = pd.to_numeric(merged_rep["ราคาต่อหน่วย"], errors="coerce").fillna(0.0)
+        merged_rep["ผลต่าง (นับกล่อง - คีย์)"] = merged_rep["ยอดนับลงกล่องรวม"] - merged_rep["ยอดคีย์รวม"]
+        merged_rep["มูลค่านับลงกล่อง (บาท)"] = (merged_rep["ยอดนับลงกล่องรวม"] * merged_rep["ราคาต่อหน่วย"]).round(2)
+        merged_rep = merged_rep.sort_values(["แผนก", "BOI-CAT", "วันที่คีย์"])
+
+        st.dataframe(merged_rep, use_container_width=True, hide_index=True)
+
+        excel_out = io.BytesIO()
+        with pd.ExcelWriter(excel_out, engine="openpyxl") as writer:
+            merged_rep.to_excel(writer, sheet_name="Key_vs_Box_Variance", index=False)
+            if not df_keyed.empty:
+                df_keyed.to_excel(writer, sheet_name="Keyed_Log", index=False)
+            if not df_boxes.empty:
+                df_boxes.to_excel(writer, sheet_name="Box_Count_Log", index=False)
             if st.session_state.audits:
                 pd.DataFrame(st.session_state.audits).to_excel(writer, sheet_name="Audit_Log", index=False)
-        buf.seek(0)
+        excel_out.seek(0)
 
         st.download_button(
+            "ดาวน์โหลดรายงาน Excel (.xlsx)",
+            data=excel_out,
+            file_name="TO_BE_Key_vs_Box_Variance_Report.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
             "ดาวน์โหลดรายงาน Excel (.xlsx)",
             data=buf,
             file_name="TO_BE_NG_Scrap_Audit_Report.xlsx",
