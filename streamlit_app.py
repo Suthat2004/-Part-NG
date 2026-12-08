@@ -1,5 +1,4 @@
-
-         import io
+import io
 import json
 import urllib.parse
 from datetime import datetime, timedelta
@@ -102,7 +101,6 @@ def render_qr_card(payload: dict):
     st.image(qr_url, caption=f"QR Code กล่อง: {payload['box_id']}", width=220)
 
 
-# Session State Initialization
 if "boi_df" not in st.session_state:
     st.session_state.boi_df = init_boi_master()
 
@@ -155,9 +153,6 @@ t_dash, t_key, t_scan, t_audit, t_export = st.tabs(
     ]
 )
 
-# ==========================================================
-# TAB 0: ภาพรวม 3 แผนก
-# ==========================================================
 with t_dash:
     st.subheader("ภาพรวมข้อมูลของเสีย 3 เดือน (เดือนที่ 1 – เดือนที่ 3)")
     c_tbl, c_ch = st.columns([1.3, 1])
@@ -170,9 +165,6 @@ with t_dash:
     with c_ch:
         st.bar_chart(baseline_df.set_index("dept")[["m1", "m2", "m3"]], height=280)
 
-# ==========================================================
-# TAB 1: คีย์ข้อมูลรับเข้า (ดักซ้ำ 3 ตัวพร้อมกัน)
-# ==========================================================
 with t_key:
     st.subheader("ขั้นตอนที่ 1: คีย์ข้อมูลรับเข้าตามรอบที่ Production ส่ง")
     st.caption("ดักซ้ำพร้อมกัน 3 เงื่อนไข: Part Number + วัน/เวลาที่คีย์ + จำนวน | ระบุวันที่คีย์เพื่ออ้างอิงตอน Production มาเบิกคืน")
@@ -246,9 +238,6 @@ with t_key:
     else:
         st.info("ยังไม่มีข้อมูลที่คีย์รับเข้าในรอบนี้")
 
-# ==========================================================
-# TAB 2: สแกน Part Number มานับยอด & สร้าง QR
-# ==========================================================
 with t_scan:
     st.subheader("ขั้นตอนที่ 2: สแกน Part Number มานับยอดลงกล่อง คำนวณผลต่าง และสร้าง QR Code")
     st.caption("สแกน/กรอก Part Number เพื่อบวกยอดนับลงกล่อง เทียบกับยอดคีย์รับเข้าอัตโนมัติ แล้วสร้าง QR Code แปะหน้ากล่อง (ระบุวันที่คีย์)")
@@ -287,7 +276,6 @@ with t_scan:
 
     df_scans_now = pd.DataFrame(st.session_state.part_scans)
 
-    # คำนวณยอดคีย์รับเข้า vs ยอดสแกนนับ สำหรับแผนก / BOI-CAT / วันที่คีย์ ที่เลือก
     keyed_grp_qty = (
         int(
             df_keyed[
@@ -389,9 +377,6 @@ with t_scan:
             st.markdown(f"**ยอดสแกนนับลงกล่อง:** `{payload['scanned_box_qty']:,}` ชิ้น | **ยอดคีย์อ้างอิง:** `{payload['keyed_ref_qty']:,}` ชิ้น | **ผลต่าง:** `{payload['diff_vs_key']:+,}` ชิ้น")
             st.json(payload)
 
-# ==========================================================
-# TAB 3: iPad ตรวจนับ (Audit)
-# ==========================================================
 with t_audit:
     st.subheader("ขั้นตอนที่ 3: ตรวจนับหน้ากล่องผ่าน iPad ก่อนส่งทำลาย (Audit Verification)")
     df_qrs_aud = pd.DataFrame(st.session_state.created_qrs)
@@ -434,9 +419,6 @@ with t_audit:
         if st.session_state.audits:
             st.dataframe(pd.DataFrame(st.session_state.audits).iloc[::-1], use_container_width=True, hide_index=True)
 
-# ==========================================================
-# TAB 4: รายงาน & ส่งออก Excel
-# ==========================================================
 with t_export:
     st.subheader("ขั้นตอนที่ 4: สรุปผลต่าง (สแกน Part นับ vs ยอดคีย์) และส่งออก Excel")
     if df_keyed.empty and df_scans.empty:
@@ -491,4 +473,4 @@ with t_export:
             data=excel_buf,
             file_name="TO_BE_Part_Scan_vs_Key_Report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ) 
+        )
