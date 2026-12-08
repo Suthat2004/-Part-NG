@@ -151,9 +151,6 @@ t_dash, t_key, t_box, t_audit, t_export = st.tabs(
     ]
 )
 
-# ==========================================================
-# TAB 0: ภาพรวม 3 แผนก
-# ==========================================================
 with t_dash:
     st.subheader("ภาพรวมข้อมูลของเสีย 3 เดือน (เดือนที่ 1 – เดือนที่ 3)")
     c_tbl, c_ch = st.columns([1.3, 1])
@@ -166,9 +163,6 @@ with t_dash:
     with c_ch:
         st.bar_chart(baseline_df.set_index("dept")[["m1", "m2", "m3"]], height=280)
 
-# ==========================================================
-# TAB 1: คีย์ข้อมูลรับเข้า (แยกส่วนชัดเจน + ดักซ้ำ 3 ตัวพร้อมกัน)
-# ==========================================================
 with t_key:
     st.subheader("ขั้นตอนที่ 1: คีย์ข้อมูลรับเข้าตามรอบที่ Production ส่ง")
     st.caption("ดักซ้ำพร้อมกัน 3 เงื่อนไข: Part Number + วัน/เวลาที่คีย์ + จำนวน | ระบุวันที่คีย์เพื่ออ้างอิงตอน Production มาเบิกคืน")
@@ -242,9 +236,6 @@ with t_key:
     else:
         st.info("ยังไม่มีข้อมูลที่คีย์รับเข้าในรอบนี้")
 
-# ==========================================================
-# TAB 2: สแกนนับยอดลงกล่อง & สร้าง QR (แยกส่วนชัดเจน + คำนวณผลต่าง)
-# ==========================================================
 with t_box:
     st.subheader("ขั้นตอนที่ 2: สแกนนับยอดลงกล่อง คำนวณผลต่าง และสร้าง QR Code")
     st.caption("แยกจากการคีย์รับเข้า: เลือกแผนก / BOI-CAT / วันที่คีย์ เพื่อเทียบ 'ยอดคีย์รับเข้า' กับ 'ยอดสแกนนับลงกล่อง' และคำนวณผลต่างทันที")
@@ -278,7 +269,6 @@ with t_box:
             else 0
         )
 
-        # กรอก / สแกนยอดนับจริงลงกล่อง
         n1, n2, n3 = st.columns(3)
         n1.metric("ยอดคีย์รับเข้าของกลุ่มนี้ (ชิ้น)", f"{keyed_ref_qty:,}")
         counted_now = n2.number_input(
@@ -287,7 +277,6 @@ with t_box:
             value=max(0, keyed_ref_qty - prev_counted_qty),
             step=1,
         )
-        # ผลต่างเทียบกับยอดคีย์รับเข้า (รวมยอดที่นับลงกล่องไปแล้วในกลุ่มเดียวกัน)
         cum_counted = prev_counted_qty + int(counted_now)
         diff_vs_key = cum_counted - keyed_ref_qty
         n3.metric("ผลต่าง (นับลงกล่องรวม - ยอดคีย์)", f"{diff_vs_key:+,} ชิ้น")
@@ -322,7 +311,6 @@ with t_box:
             st.success(f"บันทึกยอดลงกล่อง `{box_code_clean}` (`{counted_now}` ชิ้น) และสร้าง QR Code เรียบร้อยแล้ว")
             st.rerun()
 
-    # แสดงตารางผลต่างรายกล่อง & QR Code
     df_boxes_now = pd.DataFrame(st.session_state.box_counts)
     if not df_boxes_now.empty:
         st.markdown("### ตารางสรุปยอดนับลงกล่องและผลต่างเทียบยอดคีย์รับเข้า")
@@ -354,9 +342,6 @@ with t_box:
             st.markdown(f"**ยอดคีย์อ้างอิง:** `{qr_payload['keyed_ref_qty']:,}` ชิ้น | **ผลต่าง:** `{qr_payload['diff_vs_key']:+,}` ชิ้น")
             st.json(qr_payload)
 
-# ==========================================================
-# TAB 3: iPad ตรวจนับ (Audit)
-# ==========================================================
 with t_audit:
     st.subheader("ขั้นตอนที่ 3: ตรวจนับหน้ากล่องผ่าน iPad ก่อนส่งทำลาย (Audit Verification)")
     df_boxes_aud = pd.DataFrame(st.session_state.box_counts)
@@ -399,9 +384,6 @@ with t_audit:
         if st.session_state.audits:
             st.dataframe(pd.DataFrame(st.session_state.audits).iloc[::-1], use_container_width=True, hide_index=True)
 
-# ==========================================================
-# TAB 4: รายงาน & ส่งออก Excel
-# ==========================================================
 with t_export:
     st.subheader("ขั้นตอนที่ 4: สรุปผลต่าง คีย์ vs นับลงกล่อง และส่งออก Excel")
     if df_keyed.empty and df_boxes.empty:
@@ -450,13 +432,9 @@ with t_export:
         excel_out.seek(0)
 
         st.download_button(
-            "ดาวน์โหลดรายงาน Excel (.xlsx)",
+            label="ดาวน์โหลดรายงาน Excel (.xlsx)",
             data=excel_out,
             file_name="TO_BE_Key_vs_Box_Variance_Report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-            "ดาวน์โหลดรายงาน Excel (.xlsx)",
-            data=buf,
-            file_name="TO_BE_NG_Scrap_Audit_Report.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+          
